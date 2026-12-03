@@ -43,19 +43,22 @@ function selectActiveModel(availableModels: any[]): string {
 }
 
 async function callGemini(apiKey: string, activeModel: string, parts: any[]): Promise<string> {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/${activeModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-        },
-      }),
-    }
-  );
+  const endpoint =
+    'https://generativelanguage.googleapis.com/v1beta/' +
+    activeModel +
+    ':generateContent?key=' +
+    encodeURIComponent(apiKey);
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
 
   const data = await response.json();
 
@@ -111,10 +114,11 @@ export async function POST(req: Request) {
       );
     }
 
-    const apiKey =
+    const rawApiKey =
       process.env.GEMINI_API_KEY ||
       process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
       '';
+    const apiKey = rawApiKey.trim();
 
     if (!apiKey) {
       return NextResponse.json(
@@ -123,9 +127,11 @@ export async function POST(req: Request) {
       );
     }
 
-    const listResponse = await fetch(
-      `[https://generativelanguage.googleapis.com/v1beta/models?key=$](https://generativelanguage.googleapis.com/v1beta/models?key=$){encodeURIComponent(apiKey)}`
-    );
+    const modelsEndpoint =
+      '[https://generativelanguage.googleapis.com/v1beta/models?key=](https://generativelanguage.googleapis.com/v1beta/models?key=)' +
+      encodeURIComponent(apiKey);
+
+    const listResponse = await fetch(modelsEndpoint);
     if (!listResponse.ok) {
       throw new Error('Gagal memverifikasi API Key ke server Google.');
     }
@@ -171,7 +177,6 @@ export async function POST(req: Request) {
     let extractionSuccess = false;
     let visualErrorMessage = '';
 
-    // 1. Strategi Utama: Mode Visual (PDF inlineData)
     try {
       const base64Pdf = buffer.toString('base64');
       aiResponseText = await callGemini(apiKey, activeModel, [
@@ -184,7 +189,6 @@ export async function POST(req: Request) {
       console.warn('Mode Visual gagal:', visualErrorMessage);
     }
 
-    // 2. Strategi Cadangan: Mode Teks via pdf-parse
     if (!extractionSuccess) {
       try {
         const pdfParseModule = await import('pdf-parse');
