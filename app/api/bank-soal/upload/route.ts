@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 
+export const runtime = 'nodejs';
+export const maxDuration = 60;
+
 const MAX_FILE_SIZE = 4 * 1024 * 1024; // 4MB
+const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
 const PREFERRED_MODELS = [
   'models/gemini-3.8-flash',
@@ -42,16 +46,42 @@ function selectActiveModel(availableModels: any[]): string {
   throw new Error('Tidak ada model Gemini teks/multimodal yang tersedia untuk API Key ini.');
 }
 
+async function listModels(apiKey: string): Promise<any[]> {
+  // API key dikirim lewat header (bukan query string) agar tidak ikut
+  // tercetak di pesan error / log.
+  const response = await fetch(`${GEMINI_BASE_URL}/models?pageSize=1000`, {
+    method: 'GET',
+    headers: { 'x-goog-api-key': apiKey },
+  });
+
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const errData = await response.json();
+      detail = errData?.error?.message || '';
+    } catch {
+      // abaikan jika body bukan JSON
+    }
+    throw new Error(
+      `Gagal memverifikasi API Key ke server Google (HTTP ${response.status})${
+        detail ? `: ${detail}` : ''
+      }`
+    );
+  }
+
+  const data = await response.json();
+  return Array.isArray(data.models) ? data.models : [];
+}
+
 async function callGemini(apiKey: string, activeModel: string, parts: any[]): Promise<string> {
-  const endpoint =
-    'https://generativelanguage.googleapis.com/v1beta/' +
-    activeModel +
-    ':generateContent?key=' +
-    encodeURIComponent(apiKey);
+  const endpoint = `${GEMINI_BASE_URL}/${activeModel}:generateContent`;
 
   const response = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
     body: JSON.stringify({
       contents: [{ parts }],
       generationConfig: {
@@ -127,17 +157,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const modelsEndpoint =
-      '[https://generativelanguage.googleapis.com/v1beta/models?key=](https://generativelanguage.googleapis.com/v1beta/models?key=)' +
-      encodeURIComponent(apiKey);
-
-    const listResponse = await fetch(modelsEndpoint);
-    if (!listResponse.ok) {
-      throw new Error('Gagal memverifikasi API Key ke server Google.');
-    }
-
-    const listData = await listResponse.json();
-    const availableModels = Array.isArray(listData.models) ? listData.models : [];
+    const availableModels = await listModels(apiKey);
     const activeModel = selectActiveModel(availableModels);
 
     const prompt = `
@@ -221,7 +241,7 @@ export async function POST(req: Request) {
       questions: structuredQuestions,
     });
   } catch (error: any) {
-    console.error('Error Fatal Bank Soal Upload:', error);
+    console.error('Error Fatal Bank Soal Upload:', error?.message || error);
     return NextResponse.json(
       { error: error?.message || 'Terjadi kesalahan saat memproses PDF' },
       { status: 500 }
