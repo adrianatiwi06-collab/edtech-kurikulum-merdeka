@@ -14,9 +14,10 @@ const PREFERRED_MODELS = [
 ];
 
 function selectActiveModel(availableModels: any[]): string {
-  const generativeModels = availableModels.filter((m: any) =>
-    Array.isArray(m.supportedGenerationMethods) &&
-    m.supportedGenerationMethods.includes('generateContent')
+  const generativeModels = availableModels.filter(
+    (m: any) =>
+      Array.isArray(m.supportedGenerationMethods) &&
+      m.supportedGenerationMethods.includes('generateContent')
   );
 
   for (const preferred of PREFERRED_MODELS) {
@@ -223,9 +224,3 @@ export async function POST(req: Request) {
     );
   }
 }
-```[cite: 23]
-
-### **Ringkasan Perbaikan**
-* **Pemilihan model aman (`selectActiveModel`):** Mengurutkan model teks/multimodal terlebih dahulu dan menyaring model berlabel `tts`, `audio`, `image`, `imagen`, `veo`, atau `embedding` agar tidak lagi memilih model khusus audio[cite: 23].
-* **Format JSON konsisten:** Menambahkan `responseMimeType: "application/json"` pada `generationConfig` untuk membantu keluaran JSON terstruktur.
-* **Penanganan respons & error lebih jelas:** Mengecek struktur `candidates[0].content.parts[0].text` sebelum `JSON.parse` dan menyertakan informasi model serta pesan error dari kedua mode jika keduanya gagal[cite: 23].
