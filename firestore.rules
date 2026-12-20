@@ -12,12 +12,19 @@ service cloud.firestore {
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
+
+    function isKaldikAdmin() {
+      return isAuthenticated() && request.auth.token.get('admin', false) == true;
+    }
     
     // Classes collection - user must own the class
     match /classes/{classId} {
       allow read: if isAuthenticated() && resource.data.user_id == request.auth.uid;
       allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
-      allow update, delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
       
       // Students sub-collection
       match /students/{studentId} {
@@ -26,26 +33,48 @@ service cloud.firestore {
         allow update, delete: if isAuthenticated() && get(/databases/$(database)/documents/classes/$(classId)).data.user_id == request.auth.uid;
       }
     }
+
+    // Attendance records are private to the user who created them
+    match /absensi/{attendanceId} {
+      allow read: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
+      allow delete: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid;
+    }
     
     // Learning Goals (TP) collection
     match /learning_goals/{goalId} {
       allow read: if isAuthenticated() && resource.data.user_id == request.auth.uid;
       allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
-      allow update, delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
     }
     
     // Question Banks collection
     match /question_banks/{questionBankId} {
       allow read: if isAuthenticated() && resource.data.user_id == request.auth.uid;
       allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
-      allow update, delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
     }
     
     // Bank Soal collection
     match /bank_soal/{soalId} {
       allow read: if isAuthenticated() && resource.data.user_id == request.auth.uid;
       allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
-      allow update, delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
     }
 
 // Holidays are private to the user who created them
@@ -60,36 +89,116 @@ service cloud.firestore {
     
     // Exam Templates collection
     match /exam_templates/{templateId} {
-      allow read: if isAuthenticated() && (resource.data.user_id == request.auth.uid || !exists(resource.data.user_id));
+      allow read: if isAuthenticated()
+        && (!('user_id' in resource.data)
+          || resource.data.user_id == request.auth.uid);
       allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
-      allow update, delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
     }
     
     // Grades collection
     match /grades/{gradeId} {
       allow read: if isAuthenticated() && resource.data.user_id == request.auth.uid;
       allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
-      allow update: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
       allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+
+      match /interventions/{interventionId} {
+        function ownsParentGrade() {
+          return isAuthenticated()
+            && get(/databases/$(database)/documents/grades/$(gradeId)).data.user_id == request.auth.uid;
+        }
+
+        allow read: if ownsParentGrade();
+        allow create: if ownsParentGrade()
+          && request.resource.data.user_id == request.auth.uid;
+        allow update: if ownsParentGrade()
+          && resource.data.user_id == request.auth.uid
+          && request.resource.data.user_id == request.auth.uid;
+        allow delete: if ownsParentGrade()
+          && resource.data.user_id == request.auth.uid;
+      }
     }
-    
+
     // User profiles
     match /users/{userId} {
       allow read: if isAuthenticated() && request.auth.uid == userId;
       allow create, update: if isAuthenticated() && request.auth.uid == userId;
       allow delete: if false; // Prevent deletion
+
+      match /subject_kkm/{settingId} {
+        allow read: if isAuthenticated() && request.auth.uid == userId;
+        allow create: if isAuthenticated()
+          && request.auth.uid == userId
+          && request.resource.data.user_id == userId;
+        allow update: if isAuthenticated()
+          && request.auth.uid == userId
+          && resource.data.user_id == userId
+          && request.resource.data.user_id == userId;
+        allow delete: if isAuthenticated()
+          && request.auth.uid == userId
+          && resource.data.user_id == userId;
+      }
     }
-    
-    // Audit logs collection (server-only writes, user can read their own)
+
+    // User-owned planning documents
+    match /learning_pathways/{pathwayId} {
+      allow read: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+    }
+
+    match /learning_modules/{moduleId} {
+      allow read: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+    }
+
+    match /prota_promes_docs/{documentId} {
+      allow read: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+    }
+
+    match /jurnal_mengajar/{journalId} {
+      allow read: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.user_id == request.auth.uid;
+    }
+
+    // Kaldik is shared for signed-in users; only trusted admin claims can edit it.
+    match /kaldik/{yearId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isKaldikAdmin();
+    }
+
+    // Users can read and create their own audit entries, but cannot alter them.
     match /audit_logs/{logId} {
       allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
-      allow create: if request.auth != null; // Server-side operations only
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if false; // Immutable audit logs
     }
-    
-    // Email verification records (server-only writes, user can read/update their own)
+
+    // Email verification records are accessed through trusted server operations only.
     match /email_verifications/{userId} {
-      allow read: if isAuthenticated() && request.auth.uid == userId;
-      allow create, update: if request.auth != null; // Server-side operations only
-      allow delete: if false; // Keep verification records
+      allow read, create, update, delete: if false;
     }
+  }
+}
