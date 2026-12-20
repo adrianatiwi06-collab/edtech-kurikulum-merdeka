@@ -91,10 +91,9 @@ export default function KoreksiPage() {
   const [tableScrollWidth, setTableScrollWidth] = useState(0);
 
   // REVISI: Tambahkan ref untuk sinkronisasi scrollbar
-  const contentWrapperRef = useRef<HTMLDivElement>(null);
+  const contentWrapperRef = useRef<HTMLDivElement | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
   const customScrollbarRef = useRef<HTMLDivElement>(null);
-  const isSyncingLeft = useRef(false);
-  const isSyncingRight = useRef(false);
 
   useEffect(() => {
     if (user) {
@@ -118,41 +117,45 @@ export default function KoreksiPage() {
   useEffect(() => {
     if (step === 3) {
       const updateWidth = () => {
-        // Ambil elemen tabel aslinya, bukan pembungkusnya
-        const tableElement = contentWrapperRef.current?.querySelector('table');
+        const tableElement = tableRef.current;
         if (tableElement) {
-            setTableScrollWidth(tableElement.scrollWidth);
+          setTableScrollWidth(tableElement.scrollWidth);
         }
       };
-      
-      // Delay sedikit agar tabel dirender utuh
-      setTimeout(updateWidth, 300);
+
+      const parentElement = tableRef.current?.parentElement;
+      const scrollContainer = parentElement instanceof HTMLDivElement ? parentElement : null;
+      let syncHorizontalScroll: (() => void) | undefined;
+      if (scrollContainer) {
+        contentWrapperRef.current = scrollContainer;
+        syncHorizontalScroll = () => {
+          const scrollbar = customScrollbarRef.current;
+          if (scrollbar && scrollbar.scrollLeft !== scrollContainer.scrollLeft) {
+            scrollbar.scrollLeft = scrollContainer.scrollLeft;
+          }
+        };
+        scrollContainer.addEventListener('scroll', syncHorizontalScroll);
+      }
+
+      const timeoutId = window.setTimeout(updateWidth, 300);
       window.addEventListener('resize', updateWidth);
-      return () => window.removeEventListener('resize', updateWidth);
+
+      return () => {
+        window.clearTimeout(timeoutId);
+        window.removeEventListener('resize', updateWidth);
+        if (scrollContainer && syncHorizontalScroll) {
+          scrollContainer.removeEventListener('scroll', syncHorizontalScroll);
+        }
+        contentWrapperRef.current = null;
+      };
     }
   }, [step, grades.length]);
 
-  // REVISI: Fungsi sinkronisasi scroll dari tabel utama ke scrollbar bawah
-  const handleContentScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    if (isSyncingLeft.current) {
-        isSyncingLeft.current = false;
-        return;
-    }
-    if (customScrollbarRef.current) {
-        isSyncingRight.current = true;
-        customScrollbarRef.current.scrollLeft = e.currentTarget.scrollLeft;
-    }
-  };
-
   // REVISI: Fungsi sinkronisasi scroll dari scrollbar bawah ke tabel utama
   const handleCustomScrollbarScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    if (isSyncingRight.current) {
-        isSyncingRight.current = false;
-        return;
-    }
-    if (contentWrapperRef.current) {
-        isSyncingLeft.current = true;
-        contentWrapperRef.current.scrollLeft = e.currentTarget.scrollLeft;
+    const contentWrapper = contentWrapperRef.current;
+    if (contentWrapper && contentWrapper.scrollLeft !== e.currentTarget.scrollLeft) {
+      contentWrapper.scrollLeft = e.currentTarget.scrollLeft;
     }
   };
 
@@ -380,7 +383,7 @@ export default function KoreksiPage() {
   const examTitleText = useTemplate && selectedTemplate ? selectedTemplate.exam_name : selectedQB?.examTitle || '';
 
   return (
-    <div className="container mx-auto pb-10 px-4 pt-6">
+    <div className={`${!showSavedGrades && step === 3 ? 'w-full max-w-none' : 'container mx-auto'} pb-10 px-4 pt-6`}>
       
       {/* STEP 0: Tampilan Awal Pemilihan Mode */}
       {!showSavedGrades && step === 0 && (
@@ -595,15 +598,8 @@ export default function KoreksiPage() {
 
       {/* STEP 3: Tabel Grading */}
       {!showSavedGrades && step === 3 && (selectedQB || selectedTemplate) && (
-        // REVISI: Tambahkan ref dan onScroll pada container tabel
-        <div 
-            id="content-wrapper" 
-            ref={contentWrapperRef}
-            onScroll={handleContentScroll}
-            className="overflow-x-auto overflow-y-visible animate-in fade-in duration-300" 
-            style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-        >
-          <div className="space-y-6" style={{ minWidth: 'max-content', paddingRight: '300px', paddingBottom: '80px' }}>
+        <div className="animate-in fade-in duration-300">
+          <div className="space-y-6">
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">
@@ -641,22 +637,25 @@ export default function KoreksiPage() {
                 </div>
 
                 <div className="relative">
-                  <div className="border rounded-lg shadow-sm">
-                    <Table>
-                      <TableHeader className="sticky top-0 z-30 shadow-sm">
+                  <div
+                    id="content-wrapper"
+                    className="rounded-lg border shadow-sm"
+                  >
+                    <Table ref={tableRef} className="min-w-max">
+                      <TableHeader className="shadow-sm">
                         <TableRow className="bg-gradient-to-r from-blue-50 to-indigo-50">
-                          <TableHead className="sticky left-0 bg-blue-50 z-20 border-r-2 border-blue-200 font-bold w-12 text-center text-blue-900">No</TableHead>
-                          <TableHead className="sticky left-12 bg-blue-50 z-20 border-r-2 border-blue-200 font-bold min-w-[200px] text-blue-900">Nama Lengkap Siswa</TableHead>
+                          <TableHead className="sticky top-0 left-0 bg-blue-50 z-40 border-r-2 border-blue-200 font-bold w-12 text-center text-blue-900">No</TableHead>
+                          <TableHead className="sticky top-0 left-12 bg-blue-50 z-40 border-r-2 border-blue-200 font-bold min-w-[200px] text-blue-900">Nama Lengkap Siswa</TableHead>
                           {Array.from({ length: mcCount }, (_, idx) => {
                             const weight = useTemplate && selectedTemplate ? selectedTemplate.multiple_choice.weight : selectedQB?.questions.multipleChoice[idx]?.weight || 1;
-                            return (<TableHead key={`mc-${idx}`} className="text-center bg-green-50 font-bold text-green-900 border-x border-green-200">PG {idx + 1}<br /><span className="text-xs font-normal text-green-700">({weight} pt)</span></TableHead>);
+                            return (<TableHead key={`mc-${idx}`} className="sticky top-0 z-30 text-center bg-green-50 font-bold text-green-900 border-x border-green-200">PG {idx + 1}<br /><span className="text-xs font-normal text-green-700">({weight} pt)</span></TableHead>);
                           })}
                           {Array.from({ length: essayCount }, (_, idx) => {
                             const weight = useTemplate && selectedTemplate ? selectedTemplate.essay.weight : selectedQB?.questions.essay[idx]?.weight || 0;
-                            return (<TableHead key={`essay-${idx}`} className="text-center bg-purple-50 font-bold text-purple-900 border-x border-purple-200">Esai {idx + 1}<br /><span className="text-xs font-normal text-purple-700">(Max {weight})</span></TableHead>);
+                            return (<TableHead key={`essay-${idx}`} className="sticky top-0 z-30 text-center bg-purple-50 font-bold text-purple-900 border-x border-purple-200">Esai {idx + 1}<br /><span className="text-xs font-normal text-purple-700">(Max {weight})</span></TableHead>);
                           })}
-                          <TableHead className="text-center font-bold bg-blue-100 border-l-2 border-blue-300 w-24 text-blue-900">Total Skor</TableHead>
-                          <TableHead className="text-center font-black bg-indigo-200 border-x-2 border-indigo-300 w-24 text-indigo-900">NILAI</TableHead>
+                          <TableHead className="sticky top-0 z-30 text-center font-bold bg-blue-100 border-l-2 border-blue-300 w-24 text-blue-900">Total Skor</TableHead>
+                          <TableHead className="sticky top-0 z-30 text-center font-black bg-indigo-200 border-x-2 border-indigo-300 w-24 text-indigo-900">NILAI</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>

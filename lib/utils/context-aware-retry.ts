@@ -22,6 +22,30 @@ export interface RetryContext {
 export interface RetryOptions {
   maxRetries?: number;
   backoffMs?: number;
+  transientRetries?: number;
+}
+
+export function isTransientServiceError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+
+  const serviceError = error as {
+    code?: unknown;
+    message?: unknown;
+    status?: unknown;
+    statusCode?: unknown;
+  };
+  const status = Number(serviceError.status ?? serviceError.statusCode);
+  const code = String(serviceError.code ?? '').toLowerCase();
+  const message = String(serviceError.message ?? '').toLowerCase();
+
+  return (
+    (status >= 500 && status <= 599) ||
+    /\b(?:500|502|503|504)\b/.test(`${code} ${message}`) ||
+    message.includes('high demand') ||
+    message.includes('service unavailable') ||
+    message.includes('temporarily unavailable') ||
+    message.includes('overloaded')
+  );
 }
 
 /**
@@ -148,7 +172,7 @@ export async function executeWithContextAwareRetry<T>(
   fn: (strategy: RetryStrategy, attemptNumber: number) => Promise<T>,
   options: RetryOptions = {}
 ): Promise<T> {
-  const { maxRetries = 2, backoffMs = 1000 } = options;
+  const { maxRetries = 2, backoffMs = 1000, transientRetries = 2 } = options;
 
   const strategies = [
     RetryStrategy.NORMAL,
@@ -176,9 +200,31 @@ export async function executeWithContextAwareRetry<T>(
         await new Promise((resolve) => setTimeout(resolve, waitTime));
       }
 
-      return await fn(strategy, i);
+      let transientAttempt = 0;
+
+      while (true) {
+        try {
+          return await fn(strategy, i);
+        } catch (err) {
+          if (!isTransientServiceError(err) || transientAttempt >= transientRetries) {
+            throw err;
+          }
+
+          transientAttempt++;
+          const waitTime = backoffMs * Math.pow(2, transientAttempt - 1);
+          console.warn(
+            `[Retry] Temporary Gemini service error; retrying same prompt in ${waitTime}ms ` +
+            `(${transientAttempt}/${transientRetries})`
+          );
+          await new Promise((resolve) => setTimeout(resolve, waitTime));
+        }
+      }
     } catch (err: any) {
       lastError = err;
+
+      if (isTransientServiceError(err)) {
+        throw err;
+      }
 
       if (i === strategies.length - 1 || i === maxRetries) {
         // Last attempt - throw error

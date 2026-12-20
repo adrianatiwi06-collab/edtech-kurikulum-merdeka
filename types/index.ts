@@ -82,6 +82,11 @@ export interface Grade {
   class_name: string;
   question_bank_id?: string;  // For Bank Soal mode
   exam_template_id?: string;  // For Template mode
+  manual_assessment?: boolean;
+  exam_category?: 'uh' | 'pts' | 'pas';
+  uh_number?: number | null;
+  semester?: number;
+  manual_tp_mapping?: Array<{ tp_id: string; tp_text: string }>;
   
   // TP Mapping (copied from QuestionBank or ExamTemplate for TP analysis)
   tp_mapping?: Array<{
@@ -103,6 +108,14 @@ export interface StudentGrade {
   mcAnswers: string[];
   essayScores: number[];
   totalScore: number;
+  finalGrade?: number;
+  manualInput?: boolean;
+  manualInputVersion?: number;
+  semester?: number;
+  uh?: (number | null)[];
+  pts?: number;
+  pas?: number;
+  manual_tp_scores?: Array<{ tp_id: string; tp_text: string; score: number }>;
 }
 
 export interface UserProfile {

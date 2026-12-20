@@ -713,14 +713,14 @@ export default function DashboardPage() {
                     </Link>
 
                     <Link
-                      href="/dashboard/analisis-nilai"
+                      href="/dashboard/analisis-tp?tab=analisis-kelas"
                       className="group block cursor-pointer rounded-2xl border border-white/15 bg-white/10 p-4 transition-colors hover:bg-white/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200 focus-visible:ring-offset-2 focus-visible:ring-offset-teal-900"
                     >
                       <div className="flex gap-3">
                         <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-cyan-300 shadow-[0_0_0_5px_rgba(103,232,249,0.08)]" />
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-black">
-                            Periksa perkembangan penilaian
+                            Analisis kelas per ujian
                           </p>
                           <p className="mt-1 text-xs leading-5 text-teal-50/90">
                             Ada data penilaian terbaru yang siap dianalisis.
@@ -966,11 +966,11 @@ export default function DashboardPage() {
                   <ArrowRight className="h-4 w-4 text-cyan-100 transition group-hover:translate-x-1" />
                 </Link>
 
-                <Link href="/dashboard/analisis-nilai" className="group flex cursor-pointer items-center gap-3 rounded-2xl border border-white/15 bg-white/10 p-3.5 transition-colors hover:bg-white/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200 focus-visible:ring-offset-2 focus-visible:ring-offset-teal-900">
+                <Link                 href="/dashboard/analisis-tp?tab=analisis-kelas" className="group flex cursor-pointer items-center gap-3 rounded-2xl border border-white/15 bg-white/10 p-3.5 transition-colors hover:bg-white/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200 focus-visible:ring-offset-2 focus-visible:ring-offset-teal-900">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-300/20 text-emerald-100"><TrendingUp className="h-4 w-4" /></span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-black">Analisis nilai</p>
-                    <p className="mt-0.5 text-xs text-teal-50/90">Periksa data penilaian terbaru</p>
+                    <p className="text-sm font-black">Analisis kelas per ujian</p>
+                    <p className="mt-0.5 text-xs text-teal-50/90">Lihat penguasaan TP pada ujian terpilih</p>
                   </div>
                   <ArrowRight className="h-4 w-4 text-cyan-100 transition group-hover:translate-x-1" />
                 </Link>

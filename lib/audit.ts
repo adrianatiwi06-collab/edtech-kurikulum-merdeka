@@ -4,7 +4,7 @@ import { db } from './firebase';
 /**
  * Audit log types
  */
-export type AuditAction = 
+export type AuditAction =
   | 'USER_SIGNUP'
   | 'USER_LOGIN'
   | 'USER_LOGOUT'
@@ -34,6 +34,28 @@ export interface AuditLog {
   userAgent?: string;
   errorMessage?: string;
   metadata?: Record<string, any>;
+}
+
+/**
+ * Firestore tidak menerima nilai undefined.
+ * Fungsi ini membuang field undefined secara rekursif (termasuk di dalam metadata).
+ */
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object' && !(value instanceof Timestamp)) {
+    const result: Record<string, any> = {};
+    for (const [key, val] of Object.entries(value as Record<string, any>)) {
+      if (val !== undefined) {
+        result[key] = stripUndefined(val);
+      }
+    }
+    return result as T;
+  }
+  return value;
 }
 
 /**
@@ -74,8 +96,8 @@ export async function logAudit(
       auditLog
     );
 
-    // Log to Firestore audit collection
-    await addDoc(collection(db, 'audit_logs'), auditLog);
+    // Log to Firestore audit collection (undefined dibersihkan dulu)
+    await addDoc(collection(db, 'audit_logs'), stripUndefined(auditLog));
   } catch (error) {
     // Log error but don't throw - don't break main flow if audit fails
     console.error('Failed to log audit event:', error);
@@ -98,11 +120,11 @@ export async function logAuditFromServer(
     metadata?: Record<string, any>;
   }
 ): Promise<void> {
-  const ipAddress = request.headers.get('x-forwarded-for') || 
+  const ipAddress = request.headers.get('x-forwarded-for') ||
                     request.headers.get('x-real-ip') ||
                     request.ip ||
                     'unknown';
-  
+
   const userAgent = request.headers.get('user-agent') || 'unknown';
 
   await logAudit(userId, action, status, resourceType, {
@@ -111,31 +133,3 @@ export async function logAuditFromServer(
     userAgent,
   });
 }
-
-/**
- * Example usage in API endpoints:
- * 
- * export const POST = withAuthAndRateLimit(limiter, async (request, { userId }) => {
- *   try {
- *     // Your code
- *     const result = await generateTP(...);
- *     
- *     // Log success
- *     await logAuditFromServer(request, userId, 'GENERATE_TP', 'success', 'learning_goals', {
- *       metadata: {
- *         grade: grade,
- *         contentSize: textContent.length,
- *       }
- *     });
- *     
- *     return NextResponse.json({ success: true, data: result });
- *   } catch (error) {
- *     // Log failure
- *     await logAuditFromServer(request, userId, 'GENERATE_TP', 'failure', 'learning_goals', {
- *       errorMessage: error.message,
- *     });
- *     
- *     return NextResponse.json({ error: 'Failed' }, { status: 500 });
- *   }
- * });
- */

@@ -46,6 +46,7 @@ export default function AbsensiPage() {
 
   const [tanggal, setTanggal] = useState(new Date().toISOString().split('T')[0]);
   const [selectedClass, setSelectedClass] = useState('');
+  const [requestedClassId, setRequestedClassId] = useState('');
   
   const [existingDocId, setExistingDocId] = useState<string | null>(null);
   const [alreadySaved, setAlreadySaved] = useState(false);
@@ -57,6 +58,30 @@ export default function AbsensiPage() {
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayDesc, setNewHolidayDesc] = useState('');
   const [loadingHolidays, setLoadingHolidays] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedDate = params.get('tanggal');
+    const requestedClass = params.get('classId');
+
+    if (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
+      const parsedDate = new Date(`${requestedDate}T00:00:00.000Z`);
+      if (
+        Number.isFinite(parsedDate.getTime())
+        && parsedDate.toISOString().slice(0, 10) === requestedDate
+      ) {
+        setTanggal(requestedDate);
+      }
+    }
+
+    if (requestedClass) setRequestedClassId(requestedClass);
+  }, []);
+
+  useEffect(() => {
+    if (classes.some((classItem) => classItem.id === requestedClassId)) {
+      setSelectedClass(requestedClassId);
+    }
+  }, [classes, requestedClassId]);
 
   useEffect(() => {
     if (user) {

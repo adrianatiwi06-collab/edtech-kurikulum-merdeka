@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { collection, doc, getDoc, getDocs, setDoc, serverTimestamp } from 'firebase/firestore';
-import { getAuth, onAuthStateChanged } from 'firebase/auth';
+import { getAuth, onIdTokenChanged } from 'firebase/auth';
 import { db } from '@/lib/firebase'; // ← sesuaikan dengan lokasi inisialisasi Firebase di project Anda
 import { kegiatanKaldik2026_2027 } from '@/lib/kegiatanKaldik'; // data lama, hanya untuk bawaan/seed awal
 import { KaldikDoc, normalizeType, legacyToDoc, startYearOf, yearLabel } from './model';
@@ -53,17 +53,22 @@ export function fallbackDoc(): { doc: KaldikDoc; skipped: string[] } {
   return legacyToDoc(kegiatanKaldik2026_2027 as any[], 2026);
 }
 
-/**
- * Admin = email login ada di NEXT_PUBLIC_KALDIK_ADMINS (pisahkan dengan koma).
- * Ini hanya untuk menampilkan tombol edit. Keamanan sebenarnya ada di Firestore Rules.
- */
+/** The Firestore admin custom claim controls the editor UI; Rules enforce writes. */
 export function useIsAdmin(): boolean {
   const [isAdmin, setIsAdmin] = useState(false);
   useEffect(() => {
-    const admins = (process.env.NEXT_PUBLIC_KALDIK_ADMINS || '')
-      .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-    return onAuthStateChanged(getAuth(), (user) => {
-      setIsAdmin(!!user?.email && admins.includes(user.email.toLowerCase()));
+    return onIdTokenChanged(getAuth(), (user) => {
+      if (!user) {
+        setIsAdmin(false);
+        return;
+      }
+
+      void user.getIdTokenResult().then(({ claims }) => {
+        setIsAdmin(claims.admin === true);
+      }).catch((error) => {
+        console.error('Gagal memeriksa hak admin Kaldik:', error);
+        setIsAdmin(false);
+      });
     });
   }, []);
   return isAdmin;

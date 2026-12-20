@@ -418,10 +418,6 @@ export default function DashboardLayout({
         title: 'Analisis TP',
       },
       {
-        match: 'analisis-nilai',
-        title: 'Analisis Nilai Siswa',
-      },
-      {
         match: 'analisis-butir-soal',
         title: 'Analisis Butir Soal',
       },
@@ -550,11 +546,6 @@ export default function DashboardLayout({
           label: 'Analisis TP',
           href: '/dashboard/analisis-tp',
           icon: BarChart3,
-        },
-        {
-          label: 'Analisis Nilai Siswa',
-          href: '/dashboard/analisis-nilai',
-          icon: Users,
         },
         {
           label: 'Analisis Butir Soal',
@@ -2080,9 +2071,9 @@ export default function DashboardLayout({
                     },
                     {
                       title:
-                        'Analisis Nilai',
+                        'Analisis Kelas per Ujian',
                       href:
-                        '/dashboard/analisis-nilai',
+                        '/dashboard/analisis-tp?tab=analisis-kelas',
                       icon: BarChart3,
                     },
                   ].map(

@@ -1,10 +1,21 @@
-/* Hide default scrollbar in content wrapper */
-#content-wrapper {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+/* Keep the table's vertical scrollbar visible while horizontal scrolling uses the custom bar below. */
+#content-wrapper > div {
+  max-height: 70vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3b82f6 #e5e7eb;
 }
-#content-wrapper::-webkit-scrollbar {
-  display: none;
+#content-wrapper > div::-webkit-scrollbar {
+  width: 10px;
+}
+#content-wrapper > div::-webkit-scrollbar-track {
+  background: #e5e7eb;
+}
+#content-wrapper > div::-webkit-scrollbar-thumb {
+  background: #3b82f6;
+  border-radius: 6px;
+  border: 2px solid #e5e7eb;
 }
 
 /* Native scrollbar styling for custom-scrollbar - Simple and clear like image 2 */

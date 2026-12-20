@@ -1,26 +1,33 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
 import { AVAILABLE_MODELS } from './models';
-
 import IORedis from 'ioredis';
 
 import { getPhaseLanguageGuide } from './constants/phase-specific-rules';
 
-import { executeWithContextAwareRetry, RetryStrategy, getRetryPromptModification } from './utils/context-aware-retry';
+import { executeWithContextAwareRetry, isTransientServiceError, RetryStrategy, getRetryPromptModification } from './utils/context-aware-retry';
 
 import { normalizeTPOutput, calculateQualityScore, getImprovementSuggestions } from './utils/output-normalizer';
 
+const DEFAULT_MODEL = AVAILABLE_MODELS[0].value;
+
+function isModelUnavailableError(error: unknown): boolean {
+  const message =
+    error && typeof error === 'object' && 'message' in error
+      ? String(error.message)
+      : String(error ?? '');
+
+  return (
+    message.includes('404') ||
+    message.includes('no longer available') ||
+    message.includes('is not found') ||
+    message.includes('not supported for generateContent')
+  );
+}
 
 // API Key rotation manager
 
 const RAW_KEYS = (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || '').split(/[,\n\s]+/).filter(Boolean);
-
-if (RAW_KEYS.length === 0) {
-
-  throw new Error('No Gemini API key found. Define GEMINI_API_KEYS or GEMINI_API_KEY in environment variables');
-
-}
-
 
 class ApiKeyManager {
 
@@ -33,6 +40,17 @@ class ApiKeyManager {
   private banned = new Map<string, number>();
 
   private BAN_DURATION_MS = 2 * 60 * 1000; // 2 minutes
+
+
+  isBanned(key: string): boolean {
+    const bannedUntil = this.banned.get(key) || 0;
+    if (bannedUntil <= Date.now()) {
+      this.banned.delete(key);
+      return false;
+    }
+
+    return true;
+  }
 
 
   getNextKey(): string | null {
@@ -239,6 +257,8 @@ async function chooseAvailableKey(): Promise<string | null> {
 
     const key = keys[idx];
 
+    if (apiKeyManager.isBanned(key)) continue;
+
     // check shared ban
 
     if (await isKeyBannedShared(key)) continue;
@@ -341,6 +361,16 @@ class RateLimiter {
 
   }
 
+}
+
+async function waitForRateLimitAndRecord(): Promise<void> {
+  if (!rateLimiter.canMakeRequest()) {
+    const waitTime = rateLimiter.getWaitTime();
+    console.log(`[Rate Limit] Waiting ${Math.ceil(waitTime / 1000)}s...`);
+    await new Promise(resolve => setTimeout(resolve, waitTime));
+  }
+
+  rateLimiter.recordRequest();
 }
 
 
@@ -575,23 +605,9 @@ async function retryWithBackoff<T>(
 
 ): Promise<T> {
 
-  // Check rate limit
-
-  if (!rateLimiter.canMakeRequest()) {
-
-    const waitTime = rateLimiter.getWaitTime();
-
-    console.log(`[Rate Limit] Waiting ${Math.ceil(waitTime / 1000)}s...`);
-
-    await new Promise(resolve => setTimeout(resolve, waitTime));
-
-  }
-
-  
-
   try {
 
-    rateLimiter.recordRequest();
+    await waitForRateLimitAndRecord();
 
     const result = await fn();
 
@@ -599,7 +615,11 @@ async function retryWithBackoff<T>(
 
     return result;
 
-  } catch (error: any) {
+   } catch (error: any) {
+    // Error 404 (model tidak ada) bersifat permanen, jangan di-retry
+    if (isModelUnavailableError(error)) {
+      throw error;
+    }
 
     quotaMonitor.recordError(error);
 
@@ -890,7 +910,6 @@ function parseJSONResponse(text: string): any {
 
 }
 
-
 /**
 
  * Generate Learning Goals (Tujuan Pembelajaran) from text input
@@ -898,169 +917,98 @@ function parseJSONResponse(text: string): any {
  */
 
 export async function generateLearningGoals(
-
   textContent: string,
-
   grade: string,
-
   subject: string,
-
   cpReference: string,
-
   modelName?: string,
-
   maxLength100?: boolean,
-
-  semesterSelection?: string,  // 'both' | 'semester1' | 'semester2'
-
-  materiPokok?: string  // optional specific topics to focus on
-
+  semesterSelection?: string,
+  materiPokok?: string
 ): Promise<any> {
-
-  // Add to queue for rate-limited processing
-
   return requestQueue.add(async () => {
+    const fallbackModels = modelName
+      ? [`models/${modelName}`]
+      : [`models/${DEFAULT_MODEL}`, 'models/gemini-2.5-flash-lite'];
 
-    // Use models from AVAILABLE_MODELS with models/ prefix for API compatibility
-
-    const fallbackModels = modelName 
-
-      ? [`models/${modelName}`] 
-
-      : [
-
-          'models/gemini-2.0-flash',
-
-          'models/gemini-2.5-flash',
-
-          'models/gemini-1.5-flash',
-
-          'models/gemini-1.5-flash-latest',
-
-          'models/gemini-1.5-pro',
-
-          'models/gemini-1.5-pro-latest'
-
-        ];
-
-    
+    const allKeys = apiKeyManager.getAllKeys();
+    if (allKeys.length === 0) {
+      throw new Error('No Gemini API keys available');
+    }
 
     let lastError: any = null;
 
-    
-
-    const allKeys = apiKeyManager.getAllKeys();
-
-    if (allKeys.length === 0) {
-
-      throw new Error('No Gemini API keys available');
-
-    }
-
-
-    // Try each fallback model; for each model, try available API keys (rotation + ban on quota errors)
-
     for (const fallbackModel of fallbackModels) {
+      let modelGone = false;
 
-      let lastModelError: any = null;
-
-      for (let attempt = 0; attempt < allKeys.length; attempt++) {
-
+      for (let attempt = 0; attempt < allKeys.length && !modelGone; attempt++) {
         const key = await chooseAvailableKey();
-
-        if (!key) break; // no healthy key available right now
-
-
-        try {
-
-          const client = new GoogleGenerativeAI(key);
-
-          const model = client.getGenerativeModel({ 
-
-            model: fallbackModel,
-
-            safetySettings: SAFETY_SETTINGS as any
-
-          });
-
-          console.log(`[Gemini] Trying model: ${fallbackModel} with maskedKey=${hashKeyShort(key)}`);
-
-          return await executeGenerateLearningGoals(model, textContent, grade, subject, cpReference, maxLength100, semesterSelection, materiPokok);
-
-        } catch (error: any) {
-
-          lastModelError = error;
-
-          const errorMessage = error?.message || '';
-
-          if (errorMessage.includes('quota') || errorMessage.includes('RESOURCE_EXHAUSTED') || errorMessage.includes('rate limit')) {
-
-            // Ban the key temporarily (both in-memory & shared)
-
-            try { apiKeyManager.banKey(key); } catch (e) { /* ignore */ }
-
-            try { await banKeyShared(key); } catch (e) { /* ignore */ }
-
-            console.log(`[Gemini] Key ${hashKeyShort(key)} caused quota error, banned and trying next key...`);
-
-            continue;
-
-          }
-
-          // Non-quota error -> rethrow
-
-          throw error;
-
+        if (!key) {
+          lastError ??= new Error('No Gemini API keys are currently available. Check key quota or ban status.');
+          break;
         }
 
+        try {
+          const client = new GoogleGenerativeAI(key);
+          const model = client.getGenerativeModel({
+            model: fallbackModel,
+            safetySettings: SAFETY_SETTINGS as any,
+          });
+          console.log(`[Gemini] Trying model: ${fallbackModel} with maskedKey=${hashKeyShort(key)}`);
+          return await executeGenerateLearningGoals(
+            model, textContent, grade, subject, cpReference,
+            maxLength100, semesterSelection, materiPokok
+          );
+        } catch (error: any) {
+          lastError = error;
+          const errorMessage = error?.message || '';
+
+          if (isModelUnavailableError(error)) {
+            console.log(`[Gemini] Model ${fallbackModel} tidak tersedia, pindah ke model berikutnya`);
+            modelGone = true;
+            break;
+          }
+
+          if (isTransientServiceError(error)) {
+            console.warn(`[Gemini] Model ${fallbackModel} masih bermasalah setelah retry, mencoba model cadangan`);
+            modelGone = true;
+            break;
+          }
+
+          if (
+            errorMessage.includes('quota') ||
+            errorMessage.includes('RESOURCE_EXHAUSTED') ||
+            errorMessage.includes('rate limit')
+          ) {
+            apiKeyManager.banKey(key);
+            await banKeyShared(key);
+            console.log(`[Gemini] Key ${hashKeyShort(key)} kena quota, coba key lain`);
+            continue;
+          }
+
+          throw error;
+        }
       }
-
-      // If we exit inner loop without a successful attempt, continue to next fallback model
-
-      lastError = lastModelError;
-
     }
 
-    
-
-    // If all models failed, throw the last error with helpful message
-
-    const errorMsg = lastError?.message || '';
-
+    const errorMsg = lastError?.message || 'No Gemini API keys are currently available.';
     if (errorMsg.includes('quota') || errorMsg.includes('RESOURCE_EXHAUSTED')) {
-
       throw new Error(
-
         '[!][!][!][!][!][!] Semua model Gemini mencapai quota limit.\n\n' +
-
         'SOLUSI:\n' +
-
         '1. Tunggu 1-2 menit untuk rate limit reset\n' +
-
         '2. Atau buat API key BARU dari project Google BERBEDA di https://aistudio.google.com/apikey\n' +
-
         '3. Masukkan API key baru ke file .env\n' +
-
         '4. Restart server: npm run dev\n\n' +
-
         'Tips: Kurangi jumlah soal yang diminta (misal: 10 PG + 3 Essay) untuk menghemat quota.'
-
       );
-
     }
-
-    
 
     throw new Error(
-
-      `[!][!][!] Generate soal gagal. Error: ${errorMsg}. ` +
-
+      `[!][!][!] Generate TP gagal. Error: ${errorMsg}. ` +
       'Silakan coba lagi atau hubungi administrator.'
-
     );
-
   });
-
 }
 
 
@@ -2107,6 +2055,7 @@ Jika ADA yang FAILED [!][!][!] REVISE internal dulu, JANGAN output
     }
 
 
+    await waitForRateLimitAndRecord();
     const result = await model.generateContent(finalPrompt);
 
     const response = await result.response;
@@ -2724,6 +2673,7 @@ Contoh SALAH:
 
           
 
+          await waitForRateLimitAndRecord();
           const retryResult = await model.generateContent(retryPrompt);
 
           const retryResponse = await retryResult.response;
@@ -2794,7 +2744,7 @@ Contoh SALAH:
 
               console.log('[TP Generation] Retry successful - both semesters populated');
 
-              return retryParsed;
+              return convertToBackwardCompatibleFormat(retryParsed);
 
             }
 
@@ -2863,203 +2813,71 @@ Contoh SALAH:
  */
 
 export async function generateQuestions(
-
   learningGoals: string[],
-
   subject: string,
-
-  questionConfig: {
-
-    multipleChoice: { count: number; weight: number };
-
-    essay: { count: number; weight: number };
-
-    difficulty?: 'mudah' | 'sedang' | 'sulit';
-
-    optionsCount?: 3 | 4 | 5;
-
-    distractorQuality?: 'low' | 'medium' | 'high';
-
-    includeImage?: boolean;
-
-    modelName?: string;
-
-    useDistribution?: boolean;
-
-    difficultyDistribution?: {
-
-      pg: {
-
-        mudah: number;
-
-        sedang: number;
-
-        sulit: number;
-
-      };
-
-      isian: {
-
-        mudah: number;
-
-        sedang: number;
-
-        sulit: number;
-
-      };
-
-      uraian: {
-
-        mudah: number;
-
-        sedang: number;
-
-        sulit: number;
-
-      };
-
-    };
-
-    uraianCount?: number;
-
-    uraianWeight?: number;
-
-  }
-
+  questionConfig: any // pertahankan tipe asli di file kamu
 ): Promise<any> {
-
-  // Add to queue for rate-limited processing
-
   return requestQueue.add(async () => {
+    const fallbackModels = questionConfig.modelName
+      ? [`models/${questionConfig.modelName}`]
+      : [`models/${DEFAULT_MODEL}`, 'models/gemini-2.5-flash-lite'];
 
-    // Use models from AVAILABLE_MODELS with models/ prefix for API compatibility
-
-    const fallbackModels = questionConfig.modelName 
-
-      ? [`models/${questionConfig.modelName}`] 
-
-      : [
-
-          'models/gemini-2.0-flash',
-
-          'models/gemini-2.5-flash',
-
-          'models/gemini-1.5-flash',
-
-          'models/gemini-1.5-flash-latest',
-
-          'models/gemini-1.5-pro',
-
-          'models/gemini-1.5-pro-latest'
-
-        ];
-
-    
+    const allKeys = apiKeyManager.getAllKeys();
+    if (allKeys.length === 0) {
+      throw new Error('No Gemini API keys available');
+    }
 
     let lastError: any = null;
 
-    
+    for (const fallbackModel of fallbackModels) {
+      let modelGone = false;
 
-    const allKeys = apiKeyManager.getAllKeys();
-
-    if (allKeys.length === 0) {
-
-      throw new Error('No Gemini API keys available');
-
-    }
-
-
-    for (let i = 0; i < fallbackModels.length; i++) {
-
-      const fallbackModel = fallbackModels[i];
-
-      let lastModelError: any = null;
-
-
-      for (let attempt = 0; attempt < allKeys.length; attempt++) {
-
+      for (let attempt = 0; attempt < allKeys.length && !modelGone; attempt++) {
         const key = await chooseAvailableKey();
-
-        if (!key) break;
-
-
-        try {
-
-          const client = new GoogleGenerativeAI(key);
-
-          const model = client.getGenerativeModel({ 
-
-            model: fallbackModel,
-
-            safetySettings: SAFETY_SETTINGS as any
-
-          });
-
-          console.log(`[Gemini] Trying model ${i + 1}/${fallbackModels.length}: ${fallbackModel} with maskedKey=${hashKeyShort(key)}`);
-
-          return await executeGenerateQuestions(model, learningGoals, subject, questionConfig);
-
-        } catch (error: any) {
-
-          lastModelError = error;
-
-          const errorMessage = error?.message || '';
-
-          if (errorMessage.includes('quota') || errorMessage.includes('RESOURCE_EXHAUSTED') || errorMessage.includes('rate limit')) {
-
-            try { apiKeyManager.banKey(key); } catch (e) { /* ignore */ }
-
-            try { await banKeyShared(key); } catch (e) { /* ignore */ }
-
-            console.log(`[Gemini] Key ${hashKeyShort(key)} caused quota error for model ${fallbackModel}, banned and trying next key`);
-
-            // wait small time before next key attempt
-
-            await new Promise(resolve => setTimeout(resolve, 500));
-
-            continue;
-
-          } else {
-
-            throw error;
-
-          }
-
+        if (!key) {
+          lastError ??= new Error('No Gemini API keys are currently available. Check key quota or ban status.');
+          break;
         }
 
+        try {
+          const client = new GoogleGenerativeAI(key);
+          const model = client.getGenerativeModel({
+            model: fallbackModel,
+            safetySettings: SAFETY_SETTINGS as any,
+          });
+          console.log(`[Gemini] Trying model: ${fallbackModel} with maskedKey=${hashKeyShort(key)}`);
+          return await executeGenerateQuestions(model, learningGoals, subject, questionConfig);
+        } catch (error: any) {
+          lastError = error;
+          const errorMessage = error?.message || '';
+
+          if (isModelUnavailableError(error)) {
+            console.log(`[Gemini] Model ${fallbackModel} tidak tersedia, pindah ke model berikutnya`);
+            modelGone = true;
+            break;
+          }
+
+          if (
+            errorMessage.includes('quota') ||
+            errorMessage.includes('RESOURCE_EXHAUSTED') ||
+            errorMessage.includes('rate limit')
+          ) {
+            apiKeyManager.banKey(key);
+            await banKeyShared(key);
+            await new Promise(resolve => setTimeout(resolve, 500));
+            continue;
+          }
+
+          throw error;
+        }
       }
-
-
-      lastError = lastModelError;
-
-      // If not successful with any key for this model, try next model
-
-      if (i < fallbackModels.length - 1) {
-
-        const waitTime = 2000; // 2 seconds
-
-        console.log(`[Gemini] Waiting ${waitTime}ms before trying next model...`);
-
-        await new Promise(resolve => setTimeout(resolve, waitTime));
-
-        continue;
-
-      }
-
     }
 
-    
-
     throw new Error(
-
-      `[!][!][!] Semua model Gemini gagal. Error: ${lastError?.message}. ` +
-
+      `[!][!][!] Semua model Gemini gagal. Error: ${lastError?.message || 'No Gemini API keys are currently available.'}. ` +
       'Silakan coba lagi nanti atau hubungi administrator.'
-
     );
-
   });
-
 }
 
 
@@ -4298,6 +4116,7 @@ Mulai langsung dengan { dan akhiri dengan }`;
 
       
 
+      await waitForRateLimitAndRecord();
       const retryResult = await model.generateContent(retryPrompt);
 
       const retryResponse = await retryResult.response;
@@ -4569,4 +4388,3 @@ function maskKey(key: string) {
   return '****' + key.slice(-6);
 
 }
-
