@@ -654,8 +654,8 @@ export default function KoreksiPage() {
                             const weight = useTemplate && selectedTemplate ? selectedTemplate.essay.weight : selectedQB?.questions.essay[idx]?.weight || 0;
                             return (<TableHead key={`essay-${idx}`} className="sticky top-0 z-30 text-center bg-purple-50 font-bold text-purple-900 border-x border-purple-200">Esai {idx + 1}<br /><span className="text-xs font-normal text-purple-700">(Max {weight})</span></TableHead>);
                           })}
-                          <TableHead className="sticky top-0 lg:sticky lg:right-24 z-30 lg:z-40 text-center font-bold bg-blue-100 border-l-2 border-blue-300 w-24 min-w-[6rem] text-blue-900">Total Skor</TableHead>
-                          <TableHead className="sticky top-0 lg:sticky lg:right-0 z-30 lg:z-50 text-center font-black bg-indigo-200 border-x-2 border-indigo-300 w-24 min-w-[6rem] text-indigo-900">NILAI</TableHead>
+                          <TableHead className="sticky top-0 z-30 text-center font-bold bg-blue-100 border-l-2 border-blue-300 w-24 text-blue-900">Total Skor</TableHead>
+                          <TableHead className="sticky top-0 z-30 text-center font-black bg-indigo-200 border-x-2 border-indigo-300 w-24 text-indigo-900">NILAI</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -681,8 +681,8 @@ export default function KoreksiPage() {
                                 </TableCell>
                               );
                             })}
-                            <TableCell className="lg:sticky lg:right-24 lg:z-20 text-center font-bold text-lg bg-blue-50 border-l-2 border-blue-300 w-24 min-w-[6rem] text-blue-800">{grade.isCalculated ? grade.totalScore : '-'}</TableCell>
-                            <TableCell className="lg:sticky lg:right-0 lg:z-30 text-center bg-indigo-50 border-x-2 border-indigo-300 w-24 min-w-[6rem]">
+                            <TableCell className="text-center font-bold text-lg bg-blue-50 border-l-2 border-blue-300 text-blue-800">{grade.isCalculated ? grade.totalScore : '-'}</TableCell>
+                            <TableCell className="text-center bg-indigo-50 border-x-2 border-indigo-300">
                               <span className={`text-2xl font-black ${grade.isCalculated ? (grade.finalGrade >= 75 ? 'text-green-600' : 'text-red-600') : 'text-gray-400'}`}>{grade.isCalculated ? grade.finalGrade : '-'}</span>
                             </TableCell>
                           </TableRow>

@@ -8,6 +8,7 @@ import { ExamTemplate, Grade, TPAchievementAnalysis, QuestionBank } from '@/type
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import AnalisisKelasUjian from '@/components/AnalisisKelasUjian';
+import AssessmentReports from '@/components/AssessmentReports';
 import {
   AlertTriangle,
   BarChart3,
@@ -1306,6 +1307,20 @@ export default function AnalisisTPPage() {
         </button>
         </div>
       </div>
+
+      {selectedGrade && analysis.length > 0 && isKKMValid
+        && (activeTab === 'analisis' || activeTab === 'tindak-lanjut') && (
+          <AssessmentReports
+            grade={selectedGrade}
+            analysis={analysis}
+            followUpRecords={followUpRecords}
+            kkm={parsedKKM}
+            kkmSaved={kkmSaved}
+            kkmLoading={kkmLoading}
+            followUpLoading={followUpLoading}
+            teacherName={user?.displayName || ''}
+          />
+        )}
 
       {/* Tab 1: Analisis Per Ujian */}
       {activeTab === 'analisis' && (
